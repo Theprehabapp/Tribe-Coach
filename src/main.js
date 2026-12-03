@@ -7,7 +7,7 @@ import * as notify from "./notify.js";
 import { liftSets, series, records, newPRs } from "./progress.js";
 import { PR_LIFTS, PR_SETS, KINDS, validScore, scoreKind, prTarget, beats } from "./scores.js";
 import { openTimer, closeTimer, presetFor, restSecs } from "./timer.js";
-import { PARAMS, STOCK_TAGS, RX_CATEGORIES, CIRCUIT_RESULTS, metricOf, paramOf, resultTag, resultLabel, filterRows, sortRows, pageOf, tagCounts, rxTitle, applyRx, cleanSwaps, cleanTags } from "./library.js";
+import { PARAMS, STOCK_TAGS, RX_CATEGORIES, CIRCUIT_RESULTS, metricOf, paramOf, resultTag, resultLabel, filterRows, sortRows, pageOf, tagCounts, rxTitle, applyRx, cleanSwaps, cleanTags, embedUrl } from "./library.js";
 import { planById, planLabel, STREAMS as SIGNUP_STREAMS } from "./plans.js";
 import { DEFAULT_CALLS, slotsFor, callMonth, nextMonth, googleLink, icsFile } from "./calls.js";
 import {
@@ -683,7 +683,7 @@ function exDrawer(d) {
     ${lite ? "" : `<h3 class="dr-sec">Default Parameters</h3><div class="grid2"><label class="f">Parameter 1${paramSel("param1", d.param1, true)}</label><label class="f">Parameter 2${paramSel("param2", d.param2)}</label></div>`}
     <h3 class="dr-sec">Video</h3>
     <label class="f">YouTube or Vimeo link<input class="t" type="url" id="dr-url" data-dr="demo_url" value="${esc(d.demo_url)}" placeholder="https://"></label>
-    <div class="row"><label class="btn small" for="xl-file">Or upload a video</label><input id="xl-file" type="file" accept="video/*" hidden><span class="small muted" id="xl-file-name">${esc(ui.demoFile?.name || "")}</span>${d.demo_path ? `<button class="btn small ghost" data-act="demo" data-path="${esc(d.demo_path)}">Watch uploaded video</button>` : ""}${d.demo_url ? `<a class="btn small ghost" href="${esc(d.demo_url)}" target="_blank" rel="noopener">Open link</a>` : ""}</div><div class="demo-vid"></div>
+    <div class="row"><label class="btn small" for="xl-file">Or upload a video</label><input id="xl-file" type="file" accept="video/*" hidden><span class="small muted" id="xl-file-name">${esc(ui.demoFile?.name || "")}</span>${d.demo_path ? `<button class="btn small ghost" data-act="demo" data-path="${esc(d.demo_path)}">Watch uploaded video</button>` : ""}${d.demo_url && !embedUrl(d.demo_url) ? `<a class="btn small ghost" href="${esc(d.demo_url)}" target="_blank" rel="noopener">Open link</a>` : ""}</div><div class="demo-vid">${embedUrl(d.demo_url) ? ytFrame(d.demo_url) : ""}</div>
     ${lite ? "" : `<h3 class="dr-sec">Suggested Swaps <span class="muted small">(max 3)</span></h3>${[0, 1, 2].map((i) => `<input class="t" list="dr-names" data-dr="swap" data-i="${i}" value="${esc(d.swaps[i] || "")}" placeholder="Swap ${i + 1}" aria-label="Suggested swap ${i + 1}">`).join("")}`}
     <div class="row spread"><h3 class="dr-sec">Points of Performance</h3>${drCount("cues", d.cues)}</div>
     <textarea class="th-ta" data-dr="cues" maxlength="10000" placeholder="Cues the athlete sees with the demo.">${esc(d.cues)}</textarea>
@@ -732,6 +732,7 @@ function drInput(t) {
     d.rows.forEach((r, j) => { if (j > i) { const el = document.querySelector(`[data-dr="rx"][data-i="${j}"][data-f="${f}"]`); if (el) el.value = r[f]; } });
   }
   else d[k] = t.value;
+  if (k === "demo_url") { const box = t.closest(".dr-body")?.querySelector(".demo-vid"), src = embedUrl(t.value); if (box && (box.querySelector("iframe")?.src || "") !== src) box.innerHTML = src ? ytFrame(t.value) : ""; }
   const c = document.getElementById(`dr-cnt-${k}`); if (c) c.textContent = `${t.value.length}/10000`;
   const h = document.getElementById("dr-rxt"); if (h) h.textContent = rxTitle(d);
 }
@@ -1645,10 +1646,15 @@ function setHint(e, si, f) {
   if (e.metric === "% 1RM" && v && D.progReady) { const m = maxFor(me.id, e.name), kg = m && pctLoad(v + "%", +m.kg); return kg ? kg.replace(" kg", "") : ""; }
   return "";
 }
+// A YouTube or Vimeo demo opens in a player under the button; any other link opens in a new tab.
+const demoLink = (url, label, cls = "link small") => embedUrl(url)
+  ? `<button class="${cls}" data-act="demo-yt" data-url="${esc(url)}">${label}</button>`
+  : `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener">${label}</a>`;
+const ytFrame = (url) => `<div class="yt"><iframe src="${esc(embedUrl(url))}" title="Exercise demo" loading="lazy" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`;
 function demoBit(name) {
   const x = D.progReady && libFor(name);
   if (!x || !(x.demo_url || x.demo_path || x.cues)) return "";
-  return `<div class="demo">${x.demo_path ? `<button class="link small" data-act="demo" data-path="${esc(x.demo_path)}">Watch demo</button>` : ""}${x.demo_url ? `<a class="link small" href="${esc(x.demo_url)}" target="_blank" rel="noopener">Watch demo</a>` : ""}
+  return `<div class="demo">${x.demo_path ? `<button class="link small" data-act="demo" data-path="${esc(x.demo_path)}">Watch demo</button>` : x.demo_url ? demoLink(x.demo_url, "Watch demo") : ""}
     ${x.cues ? `<p class="ins">${esc(x.cues)}</p>` : ""}<div class="demo-vid"></div></div>`;
 }
 // PR board for one athlete, editable by the coach and by the athlete. Barbell PRs are the 1RMs in maxes,
@@ -2073,6 +2079,11 @@ document.addEventListener("click", async (ev) => {
       if (libOf("prescription").some((r) => sameRx(r.data || {}, data))) return toast("This prescription is already in the library.");
       try { const row = await keepLibItem({ kind: "prescription", title: rxTitle(data) || "Prescription", tags: ["Uncategorized"], data, created_by: myName() }); render(); toast(`${row.title} saved to Library, Prescriptions.`); }
       catch (err) { fail(err, "Prescription"); }
+      break;
+    }
+    case "demo-yt": {
+      const box = b.closest(".demo, .item, .dr-body")?.querySelector(".demo-vid");
+      if (box) box.innerHTML = box.innerHTML ? "" : ytFrame(b.dataset.url);
       break;
     }
     case "demo": {

@@ -71,3 +71,23 @@ export function applyRx(e, rx) {
 // Up to three suggested swaps, no blanks or repeats.
 export const cleanSwaps = (list) => [...new Set(list.map((s) => String(s || "").trim()).filter(Boolean))].slice(0, 3);
 export const cleanTags = (list) => { const seen = new Set(); return list.map((t) => String(t || "").trim()).filter((t) => t && !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase())); };
+// A demo link the app can play in place: YouTube (watch, youtu.be, shorts, embed links) or Vimeo. Returns the
+// player address (YouTube's privacy-enhanced player, no related videos from other channels at the end), or "" when
+// the link is something else, which then opens in a new tab.
+export function embedUrl(link) {
+  let u;
+  try { u = new URL(String(link || "").trim()); } catch { return ""; }
+  const host = u.hostname.replace(/^(www\.|m\.)/, "");
+  let id = "";
+  if (host === "youtu.be") id = u.pathname.slice(1);
+  else if (host === "youtube.com" || host === "youtube-nocookie.com") id = u.searchParams.get("v") || (u.pathname.match(/^\/(?:shorts|embed|live)\/([^/?#]+)/) || [])[1] || "";
+  if (/^[\w-]{11}$/.test(id)) {
+    const t = parseInt(u.searchParams.get("t") || u.searchParams.get("start") || "", 10);
+    return `https://www.youtube-nocookie.com/embed/${id}?rel=0&playsinline=1&modestbranding=1${t > 0 ? `&start=${t}` : ""}`;
+  }
+  if (host === "vimeo.com" || host === "player.vimeo.com") {
+    const v = (u.pathname.match(/(\d{6,})/) || [])[1];
+    if (v) return `https://player.vimeo.com/video/${v}`;
+  }
+  return "";
+}
