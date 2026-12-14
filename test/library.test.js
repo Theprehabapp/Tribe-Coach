@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { filterRows, sortRows, pageOf, tagCounts, rxTitle, applyRx, metricOf, paramOf, resultTag, resultLabel, cleanSwaps, cleanTags } from "../src/library.js";
+import { filterRows, sortRows, pageOf, tagCounts, rxTitle, applyRx, metricOf, paramOf, resultTag, resultLabel, cleanSwaps, cleanTags, embedUrl } from "../src/library.js";
 
 test("search matches the title only, then the tag", () => {
   const rows = [{ title: "Back Squat", tags: ["Squat"], note: "bench" }, { title: "Bench Press", tags: ["Upper"] }, { title: "Front Squat", tags: ["squat", "Barbell"] }];
@@ -48,4 +48,17 @@ test("circuit results are stored as the scoring tag", () => {
 test("swaps max 3, tags without repeats", () => {
   assert.deepEqual(cleanSwaps(["a", "", "b", "a", "c", "d"]), ["a", "b", "c"]);
   assert.deepEqual(cleanTags(["Squat", "squat ", "", "Lower"]), ["Squat", "Lower"]);
+});
+test("demo links play in place when they are YouTube or Vimeo", () => {
+  const yt = "https://www.youtube-nocookie.com/embed/T7vi-_eyTx4?rel=0&playsinline=1&modestbranding=1";
+  assert.equal(embedUrl("https://www.youtube.com/watch?v=T7vi-_eyTx4"), yt);
+  assert.equal(embedUrl("https://youtube.com/watch?v=T7vi-_eyTx4&list=PLx&index=2"), yt);
+  assert.equal(embedUrl("https://m.youtube.com/watch?v=T7vi-_eyTx4"), yt);
+  assert.equal(embedUrl("https://youtu.be/T7vi-_eyTx4"), yt);
+  assert.equal(embedUrl("https://www.youtube.com/shorts/T7vi-_eyTx4"), yt);
+  assert.equal(embedUrl("https://youtu.be/T7vi-_eyTx4?t=42"), yt + "&start=42");
+  assert.equal(embedUrl("https://vimeo.com/123456789"), "https://player.vimeo.com/video/123456789");
+  assert.equal(embedUrl("https://www.facebook.com/x/videos/1"), "");
+  assert.equal(embedUrl("not a link"), "");
+  assert.equal(embedUrl(""), "");
 });

@@ -7,7 +7,7 @@ import * as notify from "./notify.js";
 import { liftSets, series, records, newPRs } from "./progress.js";
 import { PR_LIFTS, PR_SETS, KINDS, validScore, scoreKind, prTarget, beats } from "./scores.js";
 import { openTimer, closeTimer, presetFor, restSecs } from "./timer.js";
-import { PARAMS, STOCK_TAGS, RX_CATEGORIES, CIRCUIT_RESULTS, metricOf, paramOf, resultTag, resultLabel, filterRows, sortRows, pageOf, tagCounts, rxTitle, applyRx, cleanSwaps, cleanTags } from "./library.js";
+import { PARAMS, STOCK_TAGS, RX_CATEGORIES, CIRCUIT_RESULTS, metricOf, paramOf, resultTag, resultLabel, filterRows, sortRows, pageOf, tagCounts, rxTitle, applyRx, cleanSwaps, cleanTags, embedUrl } from "./library.js";
 import { planById, planLabel, STREAMS as SIGNUP_STREAMS } from "./plans.js";
 import { DEFAULT_CALLS, slotsFor, callMonth, nextMonth, googleLink, icsFile } from "./calls.js";
 import {
@@ -226,7 +226,7 @@ function vPending(noProfile) {
 /* ---------- main render ---------- */
 // The rail keeps its section lit inside it too: a program or session is under Programs, an athlete or team under Clients.
 const section = () => !isCoach() || !ui.view ? (ui.view ? null : ui.tab)
-  : ({ program: "programs", session: "programs", exlib: "programs", client: "clients", team: "clients", calls: "clients", review: ui.lib ? "clients" : "queue" })[ui.view] || null;
+  : ({ program: "programs", session: "programs", exlib: "programs", client: "clients", team: "clients", calls: "clients", review: ui.lib ? "clients" : "queue", quick: "queue" })[ui.view] || null;
 function renderTabs() {
   const tabs = isCoach()
     ? [["queue", "Review", waiting().length], ["programs", "Library"], ["clients", "Clients", clients().filter((c) => !c.approved).length + clients().reduce((n, c) => n + unread(c.id), 0)]]
@@ -271,7 +271,8 @@ function render() {
   // The timer is one tap away on every Training screen (the week, and a session opened from it).
   document.querySelector(".top-timer").hidden = isCoach() || !(ui.view === "log" || (!ui.view && ui.tab === "today"));
 
-  if (bd && ui.view !== "review") { bd.destroy(); bd = null; }
+  if (bd && ui.view !== "review" && ui.view !== "quick") { bd.destroy(); bd = null; }
+  if (ui.view !== "quick" && ui.quick) { URL.revokeObjectURL(ui.quick.url); ui.quick = null; }
   if (ui.view !== "review") dropPrefetch();
   if (bd) return; // the breakdown tool manages its own screen
 
@@ -284,6 +285,7 @@ function render() {
   else if (ui.view === "calls") html = vCalls();
   else if (ui.view === "password") html = vSetPassword(false);
   else if (ui.view === "review") html = vReview();
+  else if (ui.view === "quick") html = vQuick();
   else if (isCoach()) html = ui.tab === "queue" ? vQueue() : ui.tab === "programs" ? vPrograms() : vClients();
   else html = ui.tab === "today" ? vToday() : ui.tab === "videos" ? vClientVideos() : ui.tab === "chat" ? vClientChat() : vHistory();
   app.innerHTML = offlineBar() + html + footer();
@@ -293,6 +295,7 @@ function render() {
   hydrateBoards();
   document.body.classList.toggle("wide", ["program", "session"].includes(ui.view) || (isCoach() && !ui.view && ["clients", "programs"].includes(ui.tab)));
   if (ui.view === "review") { openBreakdown(); paintCompare(); }
+  if (ui.view === "quick") openQuick();
   if (ui.focus) { const el = document.getElementById(ui.focus); ui.focus = null; if (el) { el.focus(); el.select?.(); } }
 }
 
@@ -323,7 +326,8 @@ function vQueue() {
   let out = `<section class="hero"><div class="kicker">Video review</div>
     <div class="hero-grid"><div class="big num">${list.length}</div><h1>${list.length ? `video${list.length === 1 ? "" : "s"} to review` : "All caught up"}</h1></div>
     <p class="muted small">You get an email for each new video. Clients are promised feedback within ${FEEDBACK_HOURS} hours.${overdue ? ` <strong>${overdue} past ${FEEDBACK_HOURS} hours.</strong>` : ""}</p>
-    ${list.length ? `<div class="row"><button class="btn primary" data-act="review" data-id="${list[0].id}">Start reviewing</button><span class="small muted">Oldest first. Send one and the next opens.</span></div>` : ""}</section>`;
+    ${list.length ? `<div class="row"><button class="btn primary" data-act="review" data-id="${list[0].id}">Start reviewing</button><span class="small muted">Oldest first. Send one and the next opens.</span></div>` : ""}
+    <div class="row"><label class="btn small" for="quick-file">Quick review</label><input id="quick-file" type="file" accept="video/*" hidden><span class="small muted">Break down any video, for someone who isn't on the app. Nothing is uploaded.</span></div></section>`;
   if (list.length) out += `<section class="stack"><div class="section-head"><h2>Oldest first</h2></div><div class="list">${list.map(queueRow).join("")}</div></section>`;
   else out += '<div class="empty">No videos waiting. You\'ll get an email when a client sends one.</div>';
   return out + reviewedList();
@@ -409,6 +413,36 @@ function prefetch(paths) {
   paths.forEach((p) => prefetched.has(p) || prefetched.set(p, api.videoBlobUrl(p).catch(() => null)));
 }
 const dropPrefetch = () => prefetch([]);
+
+/* ----- coach: quick review (a video from the coach's own phone, for someone not on the app) ----- */
+// Nothing goes to Supabase: the video and the recording stay on the device, and the recording is shared or downloaded.
+function vQuick() {
+  return `<div class="row"><button class="link" data-act="quick-back">Back to queue</button></div>
+    <section class="hero"><div class="kicker">Quick review</div><h1>${esc(ui.quick.name)}</h1>
+    <p class="small muted">Draw, slow it down and record your breakdown. Then share it by text, WhatsApp or email, or save it to your phone. Nothing is stored in the app.</p></section>
+    <div id="bd-root" class="bd"><div class="empty">Loading video</div></div>`;
+}
+function openQuick() {
+  const root = document.getElementById("bd-root");
+  if (!root || !ui.quick) return;
+  bd = mountBreakdown(root, {
+    src: ui.quick.url, label: "",
+    maxSeconds: api.MAX_REVIEW_MIN * 60, maxBytes: Infinity,
+    saveLabel: "Share or save", savedLabel: "Shared",
+    onSave: async (blob) => {
+      const ext = blob.type.includes("webm") ? "webm" : "mp4";
+      const file = new File([blob], `breakdown-${ui.quick.name.replace(/\.[^.]+$/, "").replace(/[^\w-]+/g, "-").slice(0, 40) || "video"}.${ext}`, { type: blob.type || "video/mp4" });
+      if (navigator.canShare?.({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: "Breakdown" }); return; }
+        catch (e) { if (e.name === "AbortError") return false; }
+      }
+      const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(file), download: file.name });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      toast("Saved to your downloads.");
+    },
+  });
+}
 
 function vReview() {
   const v = D.videos.find((x) => x.id === ui.bdId), c = v && profile(v.client_id);
@@ -683,7 +717,7 @@ function exDrawer(d) {
     ${lite ? "" : `<h3 class="dr-sec">Default Parameters</h3><div class="grid2"><label class="f">Parameter 1${paramSel("param1", d.param1, true)}</label><label class="f">Parameter 2${paramSel("param2", d.param2)}</label></div>`}
     <h3 class="dr-sec">Video</h3>
     <label class="f">YouTube or Vimeo link<input class="t" type="url" id="dr-url" data-dr="demo_url" value="${esc(d.demo_url)}" placeholder="https://"></label>
-    <div class="row"><label class="btn small" for="xl-file">Or upload a video</label><input id="xl-file" type="file" accept="video/*" hidden><span class="small muted" id="xl-file-name">${esc(ui.demoFile?.name || "")}</span>${d.demo_path ? `<button class="btn small ghost" data-act="demo" data-path="${esc(d.demo_path)}">Watch uploaded video</button>` : ""}${d.demo_url ? `<a class="btn small ghost" href="${esc(d.demo_url)}" target="_blank" rel="noopener">Open link</a>` : ""}</div><div class="demo-vid"></div>
+    <div class="row"><label class="btn small" for="xl-file">Or upload a video</label><input id="xl-file" type="file" accept="video/*" hidden><span class="small muted" id="xl-file-name">${esc(ui.demoFile?.name || "")}</span>${d.demo_path ? `<button class="btn small ghost" data-act="demo" data-path="${esc(d.demo_path)}">Watch uploaded video</button>` : ""}${d.demo_url && !embedUrl(d.demo_url) ? `<a class="btn small ghost" href="${esc(d.demo_url)}" target="_blank" rel="noopener">Open link</a>` : ""}</div><div class="demo-vid">${embedUrl(d.demo_url) ? ytFrame(d.demo_url) : ""}</div>
     ${lite ? "" : `<h3 class="dr-sec">Suggested Swaps <span class="muted small">(max 3)</span></h3>${[0, 1, 2].map((i) => `<input class="t" list="dr-names" data-dr="swap" data-i="${i}" value="${esc(d.swaps[i] || "")}" placeholder="Swap ${i + 1}" aria-label="Suggested swap ${i + 1}">`).join("")}`}
     <div class="row spread"><h3 class="dr-sec">Points of Performance</h3>${drCount("cues", d.cues)}</div>
     <textarea class="th-ta" data-dr="cues" maxlength="10000" placeholder="Cues the athlete sees with the demo.">${esc(d.cues)}</textarea>
@@ -732,6 +766,7 @@ function drInput(t) {
     d.rows.forEach((r, j) => { if (j > i) { const el = document.querySelector(`[data-dr="rx"][data-i="${j}"][data-f="${f}"]`); if (el) el.value = r[f]; } });
   }
   else d[k] = t.value;
+  if (k === "demo_url") { const box = t.closest(".dr-body")?.querySelector(".demo-vid"), src = embedUrl(t.value); if (box && (box.querySelector("iframe")?.src || "") !== src) box.innerHTML = src ? ytFrame(t.value) : ""; }
   const c = document.getElementById(`dr-cnt-${k}`); if (c) c.textContent = `${t.value.length}/10000`;
   const h = document.getElementById("dr-rxt"); if (h) h.textContent = rxTitle(d);
 }
@@ -1645,10 +1680,15 @@ function setHint(e, si, f) {
   if (e.metric === "% 1RM" && v && D.progReady) { const m = maxFor(me.id, e.name), kg = m && pctLoad(v + "%", +m.kg); return kg ? kg.replace(" kg", "") : ""; }
   return "";
 }
+// A YouTube or Vimeo demo opens in a player under the button; any other link opens in a new tab.
+const demoLink = (url, label, cls = "link small") => embedUrl(url)
+  ? `<button class="${cls}" data-act="demo-yt" data-url="${esc(url)}">${label}</button>`
+  : `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener">${label}</a>`;
+const ytFrame = (url) => `<div class="yt"><iframe src="${esc(embedUrl(url))}" title="Exercise demo" loading="lazy" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`;
 function demoBit(name) {
   const x = D.progReady && libFor(name);
   if (!x || !(x.demo_url || x.demo_path || x.cues)) return "";
-  return `<div class="demo">${x.demo_path ? `<button class="link small" data-act="demo" data-path="${esc(x.demo_path)}">Watch demo</button>` : ""}${x.demo_url ? `<a class="link small" href="${esc(x.demo_url)}" target="_blank" rel="noopener">Watch demo</a>` : ""}
+  return `<div class="demo">${x.demo_path ? `<button class="link small" data-act="demo" data-path="${esc(x.demo_path)}">Watch demo</button>` : x.demo_url ? demoLink(x.demo_url, "Watch demo") : ""}
     ${x.cues ? `<p class="ins">${esc(x.cues)}</p>` : ""}<div class="demo-vid"></div></div>`;
 }
 // PR board for one athlete, editable by the coach and by the athlete. Barbell PRs are the 1RMs in maxes,
@@ -1875,6 +1915,10 @@ document.addEventListener("click", async (ev) => {
       go(() => { ui.view = null; ui.confirmRevoke = null; ui.confirmDelProgram = false; ui.confirmDelTeam = false; }); break;
     case "review": openReview(id); break;
     case "lib-open": openReview(id, true); break;
+    case "quick-back":
+      if (bd?.unsaved && !confirm("Leave without sharing this breakdown?")) return;
+      if (bd) { bd.destroy(); bd = null; }
+      go(() => { ui.view = null; ui.tab = "queue"; }); break;
     case "lib-back":
       if (bd?.unsaved && !confirm("Leave without saving this breakdown?")) return;
       if (bd) { bd.destroy(); bd = null; }
@@ -2073,6 +2117,11 @@ document.addEventListener("click", async (ev) => {
       if (libOf("prescription").some((r) => sameRx(r.data || {}, data))) return toast("This prescription is already in the library.");
       try { const row = await keepLibItem({ kind: "prescription", title: rxTitle(data) || "Prescription", tags: ["Uncategorized"], data, created_by: myName() }); render(); toast(`${row.title} saved to Library, Prescriptions.`); }
       catch (err) { fail(err, "Prescription"); }
+      break;
+    }
+    case "demo-yt": {
+      const box = b.closest(".demo, .item, .dr-body")?.querySelector(".demo-vid");
+      if (box) box.innerHTML = box.innerHTML ? "" : ytFrame(b.dataset.url);
       break;
     }
     case "demo": {
@@ -2463,6 +2512,7 @@ document.addEventListener("change", async (ev) => {
     try { await api.saveCallCfg(next); D.callCfg = next; render(); toast("Saved."); } catch (err) { fail(err, "Your hours"); }
     return;
   }
+  if (t.id === "quick-file") { const f = t.files?.[0]; t.value = ""; if (f) { if (bd) { bd.destroy(); bd = null; } go(() => { ui.quick = { url: URL.createObjectURL(f), name: f.name }; ui.view = "quick"; }); scrollTo(0, 0); } return; }
   if (t.id === "ref-file") { const f = t.files?.[0]; t.value = ""; if (f) { warmUp(); addRef(f); } return; }
   if (t.dataset.rerender) { drInput(t); render(); return; }
   if (t.id === "dr-tag" || t.id === "dr-vid") { if (t.value.trim() && [...(t.list?.options || [])].some((o) => o.value === t.value)) drAddTag(t, t.id === "dr-vid" ? "videos" : "tags"); return; }
