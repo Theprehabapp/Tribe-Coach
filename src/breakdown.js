@@ -23,7 +23,7 @@ const even = (n) => Math.max(2, Math.round(n / 2) * 2);
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 // multi: each saved recording is one labelled point, and the coach can record another straight after.
-export function mountBreakdown(root, { src, label = "", maxSeconds = 180, maxBytes = 50 * 1048576, multi = false, nextLabel = () => "", onSave }) {
+export function mountBreakdown(root, { src, label = "", maxSeconds = 180, maxBytes = 50 * 1048576, multi = false, saveLabel = "Save for client", savedLabel = "Breakdown saved", nextLabel = () => "", onSave }) {
   root.innerHTML = `
     <div class="bd-stage"><canvas class="bd-canvas" aria-label="Video with drawings. Drag to draw."></canvas></div>
     <div class="bd-bar">
@@ -258,7 +258,7 @@ export function mountBreakdown(root, { src, label = "", maxSeconds = 180, maxByt
     if (st.saved && !st.result) {
       recEl.innerHTML = multi
         ? '<div class="row"><span class="chip green">Saved</span><button class="btn rec" data-bd="record"><span class="recdot"></span>Record another point</button></div><p class="small" data-bd-msg role="status"></p>'
-        : '<div class="row"><span class="chip green">Breakdown saved</span><button class="btn small ghost" data-bd="retake">Record a new one</button></div>';
+        : `<div class="row"><span class="chip green">${savedLabel}</span><button class="btn small ghost" data-bd="retake">Record a new one</button></div>`;
       return;
     }
     if (st.result) {
@@ -267,7 +267,7 @@ export function mountBreakdown(root, { src, label = "", maxSeconds = 180, maxByt
         <video class="bd-preview" controls playsinline src="${st.resultUrl}"></video>
         ${st.result.size > maxBytes ? `<p class="small" style="color:var(--red)">Too big to save (over ${Math.round(maxBytes / 1048576)} MB). Record a shorter one.</p>` : ""}
         ${multi ? `<label class="f">What's this point about?<input class="t" data-bd-label maxlength="60" placeholder="e.g. Bar path off the floor"></label>` : ""}
-        <div class="row"><button class="btn primary" data-bd="save"${st.result.size > maxBytes ? " disabled" : ""}>${multi ? "Save this point" : "Save for client"}</button><button class="btn ghost" data-bd="retake">Record again</button></div>
+        <div class="row"><button class="btn primary" data-bd="save"${st.result.size > maxBytes ? " disabled" : ""}>${multi ? "Save this point" : saveLabel}</button><button class="btn ghost" data-bd="retake">Record again</button></div>
         <p class="small" data-bd-msg role="status"></p></div>`;
       return;
     }
@@ -340,7 +340,11 @@ export function mountBreakdown(root, { src, label = "", maxSeconds = 180, maxByt
         const m = recEl.querySelector("[data-bd-msg]");
         b.disabled = true; m.textContent = "Saving...";
         const name = recEl.querySelector("[data-bd-label]")?.value.trim() || nextLabel();
-        try { await onSave(st.result, name); dropResult(); st.saved = true; recUI(); }
+        try {
+          // onSave returns false when nothing happened (e.g. the share sheet was closed): keep the recording.
+          if ((await onSave(st.result, name)) === false) { m.textContent = ""; b.disabled = false; break; }
+          dropResult(); st.saved = true; recUI();
+        }
         catch (e) { m.textContent = `Didn't save: ${e.message || e}. Check your connection and try again.`; b.disabled = false; }
         break;
       }
