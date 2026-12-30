@@ -483,7 +483,7 @@ function reviewPanel(v) {
       `<button data-act="rv-verdict" data-id="${v.id}" data-v="${k}" aria-pressed="${d.verdict === k}">${l}</button>`).join("")}</div>
     <label class="f">Notes<textarea class="t" id="fb-${v.id}" data-input="feedback" data-id="${v.id}" placeholder="What you saw and what to change next set.">${esc(d.feedback)}</textarea></label>
     <div class="row"><button class="btn primary" data-act="rv-send" data-id="${v.id}"${d.verdict ? "" : " disabled"}>${next ? "Send and next video" : "Send feedback"}</button>
-    ${next ? `<button class="btn ghost" data-act="rv-skip" data-id="${v.id}">Skip for now</button>` : ""}<span class="muted small" id="rv-hint">${d.verdict ? "" : "Pick a verdict first."}</span></div>`;
+    ${next ? `<button class="btn ghost" data-act="rv-skip" data-id="${v.id}">Skip for now</button>` : ""}<button class="btn ghost danger" data-act="rv-delete" data-id="${v.id}">Delete video</button><span class="muted small" id="rv-hint">${d.verdict ? "" : "Pick a verdict first."}</span></div>`;
 }
 async function openBreakdown() {
   const v = D.videos.find((x) => x.id === ui.bdId), root = document.getElementById("bd-root");
@@ -1957,6 +1957,20 @@ document.addEventListener("click", async (ev) => {
       if (bd?.unsaved && !confirm("Leave without saving this breakdown?")) return;
       openReview(nextAfter(D.videos.find((x) => x.id === id))?.id);
       break;
+    case "rv-delete": {
+      const cur = D.videos.find((x) => x.id === id); if (!cur) return;
+      if (!confirm(`Delete this video from ${profile(cur.client_id)?.name || "the client"}? It's removed for them too, with any breakdown. This can't be undone.`)) return;
+      const next = nextAfter(cur);
+      b.disabled = true;
+      try {
+        await api.deleteVideo(cur);
+        if (bd) { bd.destroy(); bd = null; }
+        D.videos = D.videos.filter((x) => x.id !== id);
+        openReview(next?.id);
+        toast("Video deleted.");
+      } catch (err) { b.disabled = false; fail(err, "Delete video"); }
+      break;
+    }
     case "rv-send": {
       const dr = ui.drafts[id]; if (!dr?.verdict) return;
       if (bd?.unsaved && !confirm("Your breakdown recording isn't saved yet. Send without it?")) return;

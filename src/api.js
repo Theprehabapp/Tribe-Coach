@@ -293,6 +293,13 @@ export const setLibrary = (id, patch) => sb.from("videos").update(patch).eq("id"
 export const reviewVideo = (id, verdict, feedback) =>
   sb.from("videos").update({ verdict, feedback, status: "reviewed", reviewed_at: new Date().toISOString() }).eq("id", id).select().single().then(check);
 
+// Coach deletes a video for good: its files (client video, breakdowns) and the row. Chat messages keep their text.
+export async function deleteVideo(v) {
+  const files = [v.storage_path, v.review_path, ...(v.clips || []).map((c) => c.path)].filter(Boolean);
+  check(await sb.from("videos").delete().eq("id", v.id));
+  if (files.length) await sb.storage.from(BUCKET).remove(files); // row is gone either way; a leftover file is harmless
+}
+
 // Free storage space: delete files (client video and breakdown) for videos reviewed more than `days` ago,
 // except ones saved to an athlete's library. Written feedback stays.
 export async function cleanupVideos(videos, days = 30) {
